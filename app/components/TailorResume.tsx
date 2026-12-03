@@ -1,20 +1,40 @@
 "use client";
-import { Box, Typography, Button } from "@mui/material";
+import { useState } from "react";
+import { Box, Typography, Button, Link } from "@mui/material";
 import { SuccessAnimation } from "./successAnimation";
+import type { AgentRunData } from "../types/agent";
 
-export const TailorResume = ({ agentData }: { agentData: any }) => {
+export const TailorResume = ({
+  agentData,
+  threadId,
+}: {
+  agentData?: AgentRunData;
+  threadId: string;
+}) => {
+  // The link comes from job-board data, so only plain web links are shown
+  const rawLink = agentData?.selectedJob?.job_apply_link;
+  const applyLink = rawLink && /^https?:\/\//i.test(rawLink) ? rawLink : undefined;
+
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+
   const handleDownloadResume = async () => {
-    if (agentData?.outputPath) {
-      try {
-        const link = document.createElement("a");
-        link.href = agentData.outputPath;
-        link.download = "tailored-resume.pdf";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      } catch (error) {
-        console.error("Error downloading resume:", error);
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      // Signed links expire, so ask for a fresh one each time instead of reusing an old one
+      const response = await fetch(`/api/agent/download?threadId=${encodeURIComponent(threadId)}`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.url) {
+        setDownloadError(body?.error ?? "Could not download the resume. Please try again.");
+        return;
       }
+      // The file is served as an attachment, so the page stays where it is
+      window.location.assign(body.url);
+    } catch {
+      setDownloadError("Could not download the resume. Please try again.");
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -44,6 +64,17 @@ export const TailorResume = ({ agentData }: { agentData: any }) => {
               }`}
             </Typography>
           </Box>
+
+          {applyLink && (
+            <Box className="flex gap-2 justify-center items-center mb-4">
+              <Typography variant="subtitle1" fontWeight="bold">
+                Job Link:
+              </Typography>
+              <Link href={applyLink} target="_blank" rel="noopener noreferrer" variant="body2">
+                View job posting
+              </Link>
+            </Box>
+          )}
 
           <Box className="flex gap-4 mb-6">
             {/* Gaps Card */}
@@ -170,22 +201,21 @@ export const TailorResume = ({ agentData }: { agentData: any }) => {
             </Box>
           </Box>
 
-          <Box className="flex justify-center">
+          <Box className="flex flex-col items-center gap-2">
             <Button
               variant="contained"
               size="large"
               fullWidth
+              disabled={downloading}
               onClick={handleDownloadResume}
-              sx={{
-                backgroundColor: "#2563EB",
-                textTransform: "none",
-                "&:hover": {
-                  backgroundColor: "#1e40af",
-                },
-              }}
             >
               Download New Resume
             </Button>
+            {downloadError && (
+              <Typography variant="body2" color="error" role="alert">
+                {downloadError}
+              </Typography>
+            )}
           </Box>
         </Box>
       </Box>

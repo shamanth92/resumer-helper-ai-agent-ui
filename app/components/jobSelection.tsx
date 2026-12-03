@@ -7,117 +7,90 @@ import {
   Button,
   ToggleButton,
   ToggleButtonGroup,
+  FormHelperText,
+  useTheme,
 } from "@mui/material";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { loadDraft, saveDraft } from "../lib/formDraft";
 import { useForm, Controller } from "react-hook-form";
 import { Watch } from "react-loader-spinner";
-import { LOADING_STATES } from "../util/loadingStates";
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 
 interface JobSelectionForm {
   resume: string;
   jobTitle: string;
   location: string;
-  jobType: string[];
+  jobType: string;
 }
 
-export interface JobMatchesData {
-  threadId: string;
-  isAvailable: boolean;
-  rankedJobs: any[];
-}
+// Matches the agent service's limit, so a too-long resume is caught here with a clear message
+const MAX_RESUME_CHARS = 50_000;
 
-export const JobSelection = ({
-  setJobMatches,
-}: {
-  setJobMatches: (value: JobMatchesData) => void;
-}) => {
+const JOB_TYPES = [
+  { value: "full-time", label: "Full-time" },
+  { value: "remote", label: "Remote" },
+  { value: "contract", label: "Contract" },
+];
+
+export const JobSelection = () => {
+  const router = useRouter();
+  const theme = useTheme();
   const [showProgress, setShowProgress] = useState(false);
-  const [agentLoadingStatus, setAgentLoadingStatus] = useState("Loading...");
   const [showErrorMessage, setShowErrorMessage] = useState(false);
 
   const {
     control,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<JobSelectionForm>({
     defaultValues: {
       resume: "",
       jobTitle: "",
       location: "",
-      jobType: [],
+      jobType: "",
     },
   });
 
+  // After a failed run, "Try again" lands here: restore what was typed. This runs after mount
+  // because sessionStorage does not exist on the server render.
+  useEffect(() => {
+    const draft = loadDraft();
+    if (draft) reset(draft);
+  }, [reset]);
+
   const onSubmit = async (data: JobSelectionForm) => {
-    console.log("Form data:", data);
     setShowErrorMessage(false);
     setShowProgress(true);
+    saveDraft(data);
 
     try {
-      const requestBody = {
-        resumeText: data.resume,
-        job: data.jobTitle,
-        jobType: data.jobType[0],
-        jobLocation: data.location,
-      };
-
-      const response = await fetch("/ai-agent", {
+      const response = await fetch("/api/agent", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify({
+          resumeText: data.resume,
+          job: data.jobTitle,
+          jobType: data.jobType,
+          jobLocation: data.location,
+        }),
       });
+      const result = response.ok ? await response.json() : null;
 
-      if (!response.ok) {
+      if (!result?.threadId) {
         setShowErrorMessage(true);
+        setShowProgress(false);
         return;
       }
 
-      const result = await response.json();
-      console.log("Agent response:", result);
-      if (result?.threadId) {
-        const pollAgentStatus = async () => {
-          const getAgentStatus = await fetch(
-            `/ai-agent?threadId=${result.threadId}`,
-          );
-          const agentStatus = await getAgentStatus.json();
-          console.log("Agent status:", agentStatus);
-          setAgentLoadingStatus(agentStatus?.status || "Loading...");
-
-          if (agentStatus?.status === "waiting_for_input") {
-            setJobMatches({
-              threadId: result.threadId,
-              isAvailable: true,
-              rankedJobs: agentStatus.data?.rankedJobs,
-            });
-            setShowProgress(false);
-            return true;
-          } 
-          if (agentStatus?.status === "failed") {
-            setShowProgress(false);
-            setShowErrorMessage(true);
-            return true;
-          }
-          return false;
-        };
-
-        const intervalId = setInterval(async () => {
-          const isDone = await pollAgentStatus();
-          if (isDone) {
-            clearInterval(intervalId);
-          }
-        }, 3000);
-
-        await pollAgentStatus();
-      }
-
-      // setJobMatches(true);
-      // setShowProgress(false);
-    } catch (error) {
-      console.error("Error calling agent:", error);
+      // The run page shows progress, then the job matches once the agent pauses for a choice
+      router.push(`/runs/${encodeURIComponent(result.threadId)}/matches`);
+    } catch {
+      setShowErrorMessage(true);
       setShowProgress(false);
     }
   };
@@ -147,13 +120,19 @@ export const JobSelection = ({
               <Controller
                 name="resume"
                 control={control}
-                rules={{ required: "Resume is required" }}
+                rules={{
+                  required: "Resume is required",
+                  maxLength: {
+                    value: MAX_RESUME_CHARS,
+                    message: `Resume must be at most ${MAX_RESUME_CHARS.toLocaleString("en-US")} characters`,
+                  },
+                }}
                 render={({ field }) => (
                   <TextField
                     {...field}
                     multiline
                     rows={8}
-                    placeholder="Drag & drop PDF or paste text"
+                    placeholder="Paste your resume text"
                     variant="outlined"
                     fullWidth
                     error={!!errors.resume}
@@ -212,56 +191,29 @@ export const JobSelection = ({
               <Controller
                 name="jobType"
                 control={control}
+                rules={{ required: "Select a job type" }}
                 render={({ field }) => (
-                  <ToggleButtonGroup
-                    {...field}
-                    onChange={(_, value) => field.onChange(value)}
-                    aria-label="job type"
-                    fullWidth
-                  >
-                    <ToggleButton
-                      value="full-time"
-                      sx={{
-                        "&.Mui-selected": {
-                          backgroundColor: "#2563EB",
-                          color: "white",
-                          "&:hover": {
-                            backgroundColor: "#1d4ed8",
-                          },
-                        },
+                  <>
+                    <ToggleButtonGroup
+                      {...field}
+                      exclusive
+                      // Clicking the selected button again gives null: keep the current choice
+                      onChange={(_, value: string | null) => {
+                        if (value !== null) field.onChange(value);
                       }}
+                      aria-label="job type"
+                      fullWidth
                     >
-                      Full-time
-                    </ToggleButton>
-                    <ToggleButton
-                      value="remote"
-                      sx={{
-                        "&.Mui-selected": {
-                          backgroundColor: "#2563EB",
-                          color: "white",
-                          "&:hover": {
-                            backgroundColor: "#1d4ed8",
-                          },
-                        },
-                      }}
-                    >
-                      Remote
-                    </ToggleButton>
-                    <ToggleButton
-                      value="contract"
-                      sx={{
-                        "&.Mui-selected": {
-                          backgroundColor: "#2563EB",
-                          color: "white",
-                          "&:hover": {
-                            backgroundColor: "#1d4ed8",
-                          },
-                        },
-                      }}
-                    >
-                      Contract
-                    </ToggleButton>
-                  </ToggleButtonGroup>
+                      {JOB_TYPES.map(({ value, label }) => (
+                        <ToggleButton key={value} value={value}>
+                          {label}
+                        </ToggleButton>
+                      ))}
+                    </ToggleButtonGroup>
+                    {errors.jobType && (
+                      <FormHelperText error>{errors.jobType.message}</FormHelperText>
+                    )}
+                  </>
                 )}
               />
             </Box>
@@ -272,13 +224,6 @@ export const JobSelection = ({
                 variant="contained"
                 size="large"
                 endIcon={<ArrowForwardIcon />}
-                sx={{
-                  backgroundColor: "#2563EB",
-                  textTransform: "none",
-                  "&:hover": {
-                    backgroundColor: "#1e40af",
-                  },
-                }}
                 fullWidth
               >
                 Find Matching Jobs
@@ -291,18 +236,13 @@ export const JobSelection = ({
                   height="60"
                   width="60"
                   radius="40"
-                  color="#2563EB"
+                  color={theme.palette.primary.main}
                   ariaLabel="watch-loading"
                   wrapperStyle={{}}
                   wrapperClass=""
                 />
                 <Typography variant="body2" color="text.secondary">
-                  {
-                    LOADING_STATES[
-                      agentLoadingStatus as keyof typeof LOADING_STATES
-                    ]
-                  }
-                  ...
+                  Starting agent...
                 </Typography>
               </Box>
             )}

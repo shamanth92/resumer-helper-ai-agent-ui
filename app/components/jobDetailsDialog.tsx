@@ -3,50 +3,79 @@ import { Dialog, DialogContent, DialogActions, Box, Typography, Button, IconButt
 import CloseIcon from '@mui/icons-material/Close';
 import BusinessIcon from '@mui/icons-material/Business';
 import { useState } from 'react';
+import type { RankedJob } from "../types/agent";
+import { EmployerLogo } from "./employerLogo";
 
 interface JobDetailsDialogProps {
     open: boolean;
     onClose: () => void;
-    job: any;
+    job: RankedJob;
     userJobSelected: (threadId: string) => void;
     threadId: string;
     selectedJobIndex: number;
 }
 
-export const JobDetailsDialog = ({ open, onClose, job, userJobSelected, threadId, selectedJobIndex }: JobDetailsDialogProps) => {
-    const [selectedTab, setSelectedTab] = useState(0);
+type TabKey = 'description' | 'responsibilities' | 'qualifications';
 
-    const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
+const HighlightList = ({ title, items }: { title: string; items: string[] }) => (
+    <Box>
+        <Typography variant="subtitle1" fontWeight="bold" className="mb-3">
+            {title}
+        </Typography>
+        <Box component="ul" className="pl-5 space-y-2 mt-3" sx={{ listStyleType: 'disc' }}>
+            {items.map((item, index) => (
+                <li key={index}>
+                    <Typography variant="body2" color="text.secondary">
+                        {item}
+                    </Typography>
+                </li>
+            ))}
+        </Box>
+    </Box>
+);
+
+export const JobDetailsDialog = ({ open, onClose, job, userJobSelected, threadId, selectedJobIndex }: JobDetailsDialogProps) => {
+    const [selectedTab, setSelectedTab] = useState<TabKey>('description');
+    const [submitting, setSubmitting] = useState(false);
+    const [errorMessage, setErrorMessage] = useState('');
+
+    // JSearch often sends no highlights, so only offer tabs that have something to show
+    const responsibilities = job.job_highlights?.Responsibilities ?? [];
+    const qualifications = job.job_highlights?.Qualifications ?? [];
+    const tabs: { key: TabKey; label: string }[] = [
+        { key: 'description', label: 'Job Description' },
+        ...(responsibilities.length > 0 ? [{ key: 'responsibilities' as const, label: 'Responsibilities' }] : []),
+        ...(qualifications.length > 0 ? [{ key: 'qualifications' as const, label: 'Qualifications' }] : []),
+    ];
+    // The dialog is reused across jobs, so the remembered tab may not exist for this one
+    const activeTab = tabs.some((tab) => tab.key === selectedTab) ? selectedTab : 'description';
+
+    const handleTabChange = (event: React.SyntheticEvent, newValue: TabKey) => {
         setSelectedTab(newValue);
     };
 
     const tailorResume = async () => {
-        onClose()
+        setSubmitting(true)
+        setErrorMessage('')
         try {
-            const requestBody = {
-                selectedJobIndex: selectedJobIndex,
-                threadId: threadId
-            };
-
-            const response = await fetch('/ai-agent-select-job', {
+            const response = await fetch('/api/agent/select-job', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(requestBody),
+                body: JSON.stringify({ selectedJobIndex, threadId }),
             });
 
             if (!response.ok) {
                 throw new Error('Failed to process request');
             }
 
-            const result = await response.json();
-            console.log('Agent response:', result);
+            // Only move on once the agent has accepted the choice
+            onClose()
             userJobSelected(threadId)
-
-        } catch (error) {
-            console.error('Error calling agent:', error);
-
+        } catch {
+            setErrorMessage('Could not start tailoring. Please try again.')
+            setSubmitting(false)
         }
     }
 
@@ -66,11 +95,7 @@ export const JobDetailsDialog = ({ open, onClose, job, userJobSelected, threadId
             <Box className="p-6">
                 <Box className="flex items-start justify-between mb-4">
                     <Box className="flex items-start gap-3">
-                        <Box className="text-3xl"><img
-                            src={job.employer_logo}
-                            alt={job.employer_name}
-                            className="w-full h-full object-contain"
-                        /></Box>
+                        <EmployerLogo src={job.employer_logo} name={job.employer_name} />
                         <Box>
                             <Typography variant="h6" fontWeight="bold">
                                 {job.job_title}
@@ -91,22 +116,25 @@ export const JobDetailsDialog = ({ open, onClose, job, userJobSelected, threadId
                     </IconButton>
                 </Box>
 
-                <Tabs
-                    value={selectedTab}
-                    onChange={handleTabChange}
-                    sx={{
-                        borderBottom: 1,
-                        borderColor: 'divider',
-                        mb: 3
-                    }}
-                >
-                    <Tab label="Job Description" sx={{ textTransform: 'none' }} />
-                    <Tab label="Responsibilities" sx={{ textTransform: 'none' }} />
-                    <Tab label="Qualifications" sx={{ textTransform: 'none' }} />
-                </Tabs>
+                {/* A single "Job Description" tab would be pointless, so the bar only shows with 2+ tabs */}
+                {tabs.length > 1 && (
+                    <Tabs
+                        value={activeTab}
+                        onChange={handleTabChange}
+                        sx={{
+                            borderBottom: 1,
+                            borderColor: 'divider',
+                            mb: 3
+                        }}
+                    >
+                        {tabs.map((tab) => (
+                            <Tab key={tab.key} value={tab.key} label={tab.label} />
+                        ))}
+                    </Tabs>
+                )}
 
                 <DialogContent sx={{ p: 0, maxHeight: '400px', overflowY: 'auto' }}>
-                    {selectedTab === 0 && (
+                    {activeTab === 'description' && (
                         <Box>
                             <Typography variant="subtitle1" fontWeight="bold" className="mb-2">
                                 About the Role
@@ -117,58 +145,32 @@ export const JobDetailsDialog = ({ open, onClose, job, userJobSelected, threadId
                         </Box>
                     )}
 
-                    {selectedTab === 1 && (
-                        <Box>
-                            <Typography variant="subtitle1" fontWeight="bold" className="mb-3">
-                                Key Responsibilities
-                            </Typography>
-                            <Box component="ul" className="pl-5 space-y-2 mt-3" sx={{ listStyleType: 'disc' }}>
-                                {job.job_highlights?.Responsibilities.map((item: string, index: number) => (
-                                    <li key={index}>
-                                        <Typography variant="body2" color="text.secondary">
-                                            {item}
-                                        </Typography>
-                                    </li>
-                                ))}
-                            </Box>
-                        </Box>
+                    {activeTab === 'responsibilities' && (
+                        <HighlightList title="Key Responsibilities" items={responsibilities} />
                     )}
 
-                    {selectedTab === 2 && (
-                        <Box>
-                            <Typography variant="subtitle1" fontWeight="bold" className="mb-3">
-                                Qualifications
-                            </Typography>
-                            <Box component="ul" className="pl-5 space-y-2 mt-3" sx={{ listStyleType: 'disc' }}>
-                                {job.job_highlights?.Qualifications?.map((item: string, index: number) => (
-                                    <li key={index}>
-                                        <Typography variant="body2" color="text.secondary">
-                                            {item}
-                                        </Typography>
-                                    </li>
-                                ))}
-                            </Box>
-                        </Box>
+                    {activeTab === 'qualifications' && (
+                        <HighlightList title="Qualifications" items={qualifications} />
                     )}
                 </DialogContent>
+
+                {errorMessage && (
+                    <Typography variant="body2" color="error" className="mt-3">
+                        {errorMessage}
+                    </Typography>
+                )}
 
                 <DialogActions sx={{ p: 0, mt: 4 }}>
                     <Button
                         onClick={onClose}
                         variant="outlined"
-                        sx={{ textTransform: 'none' }}
+                        disabled={submitting}
                     >
                         Cancel
                     </Button>
                     <Button
                         variant="contained"
-                        sx={{
-                            backgroundColor: '#2563EB',
-                            textTransform: 'none',
-                            '&:hover': {
-                                backgroundColor: '#1e40af'
-                            }
-                        }}
+                        disabled={submitting}
                         onClick={tailorResume}
                     >
                         Choose This Job
