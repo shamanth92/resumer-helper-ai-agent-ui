@@ -12,13 +12,8 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+/* The UI is designed with white cards and a light theme, so it does not switch to dark mode:
+   a dark body made the header text and page headings unreadable. */
 body {
   background: var(--background);
   color: var(--foreground);

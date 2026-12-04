@@ -96,8 +96,8 @@ export const JobSelection = () => {
   };
 
   return (
-    <Box className="flex items-center justify-center w-screen mt-10">
-      <Card className="w-[400px] p-8 shadow-lg">
+    <Box className="flex items-center justify-center">
+      <Card className="w-[400px] max-w-full p-8 shadow-lg">
         <Box className="flex flex-col gap-6">
           <Box className="flex flex-col gap-1">
             <Typography variant="h5" fontWeight="bold">
